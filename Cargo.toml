@@ -1,10 +1,10 @@
 [package]
-name = "virtual-hotspot"
+name = "nmcli-hotspot"
 version = "0.1.0"
 edition = "2021"
 description = "NetworkManager-native virtual Wi-Fi AP manager for single-card hotspot sharing"
 license = "MIT"
-repository = "https://github.com/varchargvg/virtual-hotspot"
+repository = "https://github.com/varchargvg/nmcli-hotspot"
 
 [dependencies]
 anyhow = "1.0"
