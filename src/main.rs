@@ -448,7 +448,13 @@ fn cmd_start(cfg: &Config) -> Result<()> {
         run_ok(
             "iw",
             &[
-                "dev", &cfg.phy, "interface", "add", &cfg.ap, "type", "managed",
+                "dev",
+                &cfg.phy,
+                "interface",
+                "add",
+                &cfg.ap,
+                "type",
+                "managed",
             ],
         )?;
     }
@@ -513,7 +519,10 @@ fn cmd_start(cfg: &Config) -> Result<()> {
     sleep(Duration::from_secs(3));
 
     run_ok("sysctl", &["-w", "net.ipv4.ip_forward=1"])?;
-    run_ok("nmcli", &["connection", "up", &cfg.profile, "ifname", &cfg.ap])?;
+    run_ok(
+        "nmcli",
+        &["connection", "up", &cfg.profile, "ifname", &cfg.ap],
+    )?;
 
     if run_out(
         "iptables",
