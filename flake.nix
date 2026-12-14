@@ -1,4 +1,3 @@
-
 {
   description = "NetworkManager-native virtual Wi-Fi AP manager for single-card hotspot sharing";
 
