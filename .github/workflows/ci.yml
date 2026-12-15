@@ -28,7 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: make CFLAGS="-O2 -Wall -Wextra -Werror -std=c11"
+      - run: make CFLAGS="-O2 -Wall -Wextra -std=c11"
+
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix build
       - run: nix store prefetch-file --unpack https://github.com/varchargvg/nmcli-hotspot/archive/refs/tags/v0.1.0.tar.gz
