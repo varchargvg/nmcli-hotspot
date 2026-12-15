@@ -12,7 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define VERSION "0.1.2"
+#define VERSION "0.1.4"
 #define DEFAULT_CONFIG "/etc/nmcli-hotspot.conf"
 #define HOOK_PATH "/etc/NetworkManager/dispatcher.d/99-nmcli-hotspot"
 
