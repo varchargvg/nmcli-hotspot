@@ -31,3 +31,4 @@ jobs:
       - run: make CFLAGS="-O2 -Wall -Wextra -Werror -std=c11"
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix build
+      - run: nix store prefetch-file --unpack https://github.com/varchargvg/nmcli-hotspot/archive/refs/tags/v0.1.0.tar.gz
