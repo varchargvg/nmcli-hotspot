@@ -13,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "0.1.4"
+#define VERSION "0.1.6"
 #define DEFAULT_CONFIG "/etc/nmcli-hotspot.conf"
 #define HOOK_PATH "/etc/NetworkManager/dispatcher.d/99-nmcli-hotspot"
 
@@ -534,18 +534,23 @@ static int cmd_start(const Config *cfg) {
     run_cmd(nm_unmanaged_pre, NULL, 0, true);
     run_cmd(ap_del_pre, NULL, 0, true);
 
-    /* 2. Create ap0 as __ap and set MAC while DOWN */
-    const char *ap_add[] = {"iw", "dev", cfg->phy, "interface", "add", cfg->ap, "type", "__ap", NULL};
+    /* 2. Create ap0 as "managed" first so NetworkManager and wpa_supplicant can
+     * attach to it, then unmanage it and switch it to AP mode while DOWN. */
+    const char *ap_add[] = {"iw", "dev", cfg->phy, "interface", "add", cfg->ap, "type", "managed", NULL};
     if (run_cmd(ap_add, NULL, 0, false) != 0) {
-        fprintf(stderr, "Error: Failed to create __ap interface %s.\n", cfg->ap);
+        fprintf(stderr, "Error: Failed to create interface %s.\n", cfg->ap);
         return 1;
     }
+    sleep(2); /* let NetworkManager discover the new interface */
 
     const char *ip_down[] = {"ip", "link", "set", cfg->ap, "down", NULL};
+    const char *ap_mode[] = {"iw", "dev", cfg->ap, "set", "type", "__ap", NULL};
     const char *ip_mac[] = {"ip", "link", "set", cfg->ap, "address", ap_mac, NULL};
+    run_cmd(nm_unmanaged_pre, NULL, 0, true);
     if (run_cmd(ip_down, NULL, 0, false) != 0 ||
+        run_cmd(ap_mode, NULL, 0, false) != 0 ||
         run_cmd(ip_mac, NULL, 0, false) != 0) {
-        fprintf(stderr, "Error: Failed to configure %s MAC; rolling back.\n", cfg->ap);
+        fprintf(stderr, "Error: Failed to switch %s to AP mode and set its MAC; rolling back.\n", cfg->ap);
         cleanup_resources(cfg, false);
         return 1;
     }
@@ -621,23 +626,10 @@ static int cmd_start(const Config *cfg) {
         return 1;
     }
 
-    /* 4. Poll for readiness; fall back to type managed if __ap stalls */
+    /* 4. Give NetworkManager a moment; do not abort here. If the device is
+     * really unusable, "nmcli connection up" below reports the real error. */
     if (!wait_for_ap_ready(cfg->ap, 5)) {
-        fprintf(stderr, "Info: %s unavailable as __ap; retrying as managed...\n", cfg->ap);
-        run_cmd(nm_unmanaged_pre, NULL, 0, true);
-        run_cmd(ap_del_pre, NULL, 0, true);
-        run_cmd(p2p_del, NULL, 0, true);
-
-        const char *ap_add_mgr[] = {"iw", "dev", cfg->phy, "interface", "add", cfg->ap, "type", "managed", NULL};
-        if (run_cmd(ap_add_mgr, NULL, 0, false) != 0 ||
-            run_cmd(ip_down, NULL, 0, false) != 0 ||
-            run_cmd(ip_mac, NULL, 0, false) != 0 ||
-            run_cmd(nm_managed, NULL, 0, false) != 0 ||
-            !wait_for_ap_ready(cfg->ap, 5)) {
-            fprintf(stderr, "Error: Timed out waiting for %s to become ready in NetworkManager; rolling back.\n", cfg->ap);
-            cleanup_resources(cfg, false);
-            return 1;
-        }
+        fprintf(stderr, "Info: %s not reported ready yet; activating anyway...\n", cfg->ap);
     }
 
     const char *sysctl_fwd[] = {"sysctl", "-w", "net.ipv4.ip_forward=1", NULL};

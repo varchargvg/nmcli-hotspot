@@ -11,7 +11,7 @@
       packages = forAllSystems (pkgs: rec {
         nmcli-hotspot = pkgs.stdenv.mkDerivation {
           pname = "nmcli-hotspot";
-          version = "0.1.4";
+          version = "0.1.6";
           src = ./.;
 
           nativeBuildInputs = [ pkgs.makeWrapper ];
