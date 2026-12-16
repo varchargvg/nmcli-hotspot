@@ -276,15 +276,22 @@ static int cmd_check(void) {
     const char *iw_argv[] = {"iw", "list", NULL};
     if (run_cmd(iw_argv, buf, sizeof(buf), true) == 0) {
         bool combo = false;
+        bool single_managed = false;
         char *saveptr = NULL;
         for (char *line = strtok_r(buf, "\n", &saveptr); line; line = strtok_r(NULL, "\n", &saveptr)) {
             if (strstr(line, "managed") && strstr(line, "AP")) {
                 combo = true;
+                if (strstr(line, "managed } <= 1")) {
+                    single_managed = true;
+                }
                 break;
             }
         }
-        if (combo) {
+        if (combo && !single_managed) {
             printf("[OK] Wireless hardware supports simultaneous managed + AP mode.\n");
+        } else if (combo && single_managed) {
+            printf("[WARN] Hardware supports managed + AP, but enforces '#{ managed } <= 1'.\n");
+            printf("       NetworkManager's wpa_supplicant backend may fail with EBUSY on this card.\n");
         } else {
             printf("[WARN] Could not confirm simultaneous managed + AP mode in 'iw list'.\n");
         }
@@ -517,21 +524,25 @@ static int cmd_start(const Config *cfg) {
     snprintf(ch_str, sizeof(ch_str), "%d", channel);
     printf("Host Wi-Fi: %d MHz -> matching band %s, channel %d\n", freq, band, channel);
 
+    /* 1. Clear stale ap0 and P2P virtual interface occupying the 2nd slot */
+    char p2p_if[80];
+    snprintf(p2p_if, sizeof(p2p_if), "p2p-dev-%s", cfg->phy);
+    const char *p2p_del[] = {"iw", "dev", p2p_if, "del", NULL};
     const char *nm_unmanaged_pre[] = {"nmcli", "device", "set", cfg->ap, "managed", "no", NULL};
     const char *ap_del_pre[] = {"iw", "dev", cfg->ap, "del", NULL};
+    run_cmd(p2p_del, NULL, 0, true);
     run_cmd(nm_unmanaged_pre, NULL, 0, true);
     run_cmd(ap_del_pre, NULL, 0, true);
 
+    /* 2. Create ap0 as __ap and set MAC while DOWN */
     const char *ap_add[] = {"iw", "dev", cfg->phy, "interface", "add", cfg->ap, "type", "__ap", NULL};
     if (run_cmd(ap_add, NULL, 0, false) != 0) {
         fprintf(stderr, "Error: Failed to create __ap interface %s.\n", cfg->ap);
         return 1;
     }
 
-    /* Set MAC while ap0 is DOWN; let NetworkManager bring it UP */
     const char *ip_down[] = {"ip", "link", "set", cfg->ap, "down", NULL};
     const char *ip_mac[] = {"ip", "link", "set", cfg->ap, "address", ap_mac, NULL};
-
     if (run_cmd(ip_down, NULL, 0, false) != 0 ||
         run_cmd(ip_mac, NULL, 0, false) != 0) {
         fprintf(stderr, "Error: Failed to configure %s MAC; rolling back.\n", cfg->ap);
@@ -539,6 +550,7 @@ static int cmd_start(const Config *cfg) {
         return 1;
     }
 
+    /* 3. Create or update NM profile with band, channel, and preserve MAC */
     char profiles[4096];
     const char *nm_show[] = {"nmcli", "-t", "-f", "NAME", "connection", "show", NULL};
     if (run_cmd(nm_show, profiles, sizeof(profiles), false) != 0) {
@@ -567,6 +579,7 @@ static int cmd_start(const Config *cfg) {
             "802-11-wireless.mode", "ap",
             "802-11-wireless.band", band,
             "802-11-wireless.channel", ch_str,
+            "802-11-wireless.cloned-mac-address", "preserve",
             "wifi-sec.key-mgmt", "wpa-psk",
             "wifi-sec.psk", cfg->password, "ipv4.method", "shared",
             "ipv6.method", "ignore", NULL
@@ -582,7 +595,8 @@ static int cmd_start(const Config *cfg) {
             "connection.interface-name", cfg->ap,
             "802-11-wireless.ssid", cfg->ssid,
             "802-11-wireless.band", band,
-            "802-11-wireless.channel", ch_str, NULL
+            "802-11-wireless.channel", ch_str,
+            "802-11-wireless.cloned-mac-address", "preserve", NULL
         };
         if (run_cmd(nm_sync, NULL, 0, false) != 0) {
             cleanup_resources(cfg, false);
@@ -607,10 +621,23 @@ static int cmd_start(const Config *cfg) {
         return 1;
     }
 
-    if (!wait_for_ap_ready(cfg->ap, 8)) {
-        fprintf(stderr, "Error: Timed out waiting for %s to become ready in NetworkManager; rolling back.\n", cfg->ap);
-        cleanup_resources(cfg, false);
-        return 1;
+    /* 4. Poll for readiness; fall back to type managed if __ap stalls */
+    if (!wait_for_ap_ready(cfg->ap, 5)) {
+        fprintf(stderr, "Info: %s unavailable as __ap; retrying as managed...\n", cfg->ap);
+        run_cmd(nm_unmanaged_pre, NULL, 0, true);
+        run_cmd(ap_del_pre, NULL, 0, true);
+        run_cmd(p2p_del, NULL, 0, true);
+
+        const char *ap_add_mgr[] = {"iw", "dev", cfg->phy, "interface", "add", cfg->ap, "type", "managed", NULL};
+        if (run_cmd(ap_add_mgr, NULL, 0, false) != 0 ||
+            run_cmd(ip_down, NULL, 0, false) != 0 ||
+            run_cmd(ip_mac, NULL, 0, false) != 0 ||
+            run_cmd(nm_managed, NULL, 0, false) != 0 ||
+            !wait_for_ap_ready(cfg->ap, 5)) {
+            fprintf(stderr, "Error: Timed out waiting for %s to become ready in NetworkManager; rolling back.\n", cfg->ap);
+            cleanup_resources(cfg, false);
+            return 1;
+        }
     }
 
     const char *sysctl_fwd[] = {"sysctl", "-w", "net.ipv4.ip_forward=1", NULL};
