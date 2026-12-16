@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define VERSION "0.1.4"
@@ -443,6 +444,7 @@ static bool wait_for_ap_ready(const char *ap, int timeout_sec) {
     char prefix[80];
     snprintf(prefix, sizeof(prefix), "%s:", ap);
     size_t plen = strlen(prefix);
+    struct timespec ts = {0, 200000000L}; /* 200ms */
 
     for (int i = 0; i < timeout_sec * 5; i++) {
         if (run_cmd(argv, buf, sizeof(buf), true) == 0) {
@@ -456,7 +458,7 @@ static bool wait_for_ap_ready(const char *ap, int timeout_sec) {
                 }
             }
         }
-        usleep(200000); /* 200ms */
+        nanosleep(&ts, NULL);
     }
     return false;
 }
@@ -526,14 +528,13 @@ static int cmd_start(const Config *cfg) {
         return 1;
     }
 
+    /* Set MAC while ap0 is DOWN; let NetworkManager bring it UP */
     const char *ip_down[] = {"ip", "link", "set", cfg->ap, "down", NULL};
     const char *ip_mac[] = {"ip", "link", "set", cfg->ap, "address", ap_mac, NULL};
-    const char *ip_up[] = {"ip", "link", "set", cfg->ap, "up", NULL};
 
     if (run_cmd(ip_down, NULL, 0, false) != 0 ||
-        run_cmd(ip_mac, NULL, 0, false) != 0 ||
-        run_cmd(ip_up, NULL, 0, false) != 0) {
-        fprintf(stderr, "Error: Failed to configure %s MAC/link state; rolling back.\n", cfg->ap);
+        run_cmd(ip_mac, NULL, 0, false) != 0) {
+        fprintf(stderr, "Error: Failed to configure %s MAC; rolling back.\n", cfg->ap);
         cleanup_resources(cfg, false);
         return 1;
     }
@@ -563,7 +564,10 @@ static int cmd_start(const Config *cfg) {
         const char *nm_add[] = {
             "nmcli", "connection", "add", "type", "wifi", "ifname", cfg->ap,
             "con-name", cfg->profile, "autoconnect", "no", "ssid", cfg->ssid,
-            "802-11-wireless.mode", "ap", "wifi-sec.key-mgmt", "wpa-psk",
+            "802-11-wireless.mode", "ap",
+            "802-11-wireless.band", band,
+            "802-11-wireless.channel", ch_str,
+            "wifi-sec.key-mgmt", "wpa-psk",
             "wifi-sec.psk", cfg->password, "ipv4.method", "shared",
             "ipv6.method", "ignore", NULL
         };
@@ -603,7 +607,11 @@ static int cmd_start(const Config *cfg) {
         return 1;
     }
 
-    sleep(3);
+    if (!wait_for_ap_ready(cfg->ap, 8)) {
+        fprintf(stderr, "Error: Timed out waiting for %s to become ready in NetworkManager; rolling back.\n", cfg->ap);
+        cleanup_resources(cfg, false);
+        return 1;
+    }
 
     const char *sysctl_fwd[] = {"sysctl", "-w", "net.ipv4.ip_forward=1", NULL};
     const char *nm_up[] = {"nmcli", "connection", "up", cfg->profile, "ifname", cfg->ap, NULL};
