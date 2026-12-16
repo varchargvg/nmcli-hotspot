@@ -65,6 +65,36 @@ Add declaratively to a NixOS `flake.nix` and open DHCP/DNS ports on `ap0` in `co
 }
 ```
 
+### From Default Config File /etc/nixos/configuration.nix
+
+'''bash
+environment.systemPackages = with pkgs; [
+    # ... your other packages ...
+    (stdenv.mkDerivation {
+      pname = "nmcli-hotspot";
+      version = "0.1.4";
+      src = lib.cleanSource /home/user-name/project/nmcli-hotspot;
+
+      nativeBuildInputs = [ makeWrapper ];
+
+      installPhase = ''
+        runHook preInstall
+        install -Dm755 nmcli-hotspot $out/bin/nmcli-hotspot
+        wrapProgram $out/bin/nmcli-hotspot \
+          --prefix PATH : ${lib.makeBinPath [
+            iw
+            iproute2
+            networkmanager
+            iptables
+            procps
+          ]}
+        runHook postInstall
+      '';
+    })
+  ];
+'''
+
+
 ### Build from Source (Any Linux)
 
 ```bash
