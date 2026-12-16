@@ -437,6 +437,30 @@ static int cmd_stop(const Config *cfg) {
     return 0;
 }
 
+static bool wait_for_ap_ready(const char *ap, int timeout_sec) {
+    char buf[2048];
+    const char *argv[] = {"nmcli", "-t", "-f", "DEVICE,STATE", "device", NULL};
+    char prefix[80];
+    snprintf(prefix, sizeof(prefix), "%s:", ap);
+    size_t plen = strlen(prefix);
+
+    for (int i = 0; i < timeout_sec * 5; i++) {
+        if (run_cmd(argv, buf, sizeof(buf), true) == 0) {
+            char *saveptr = NULL;
+            for (char *line = strtok_r(buf, "\n", &saveptr); line; line = strtok_r(NULL, "\n", &saveptr)) {
+                if (strncmp(line, prefix, plen) == 0) {
+                    const char *state = line + plen;
+                    if (strcmp(state, "disconnected") == 0 || strcmp(state, "connected") == 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        usleep(200000); /* 200ms */
+    }
+    return false;
+}
+
 static int cmd_start(const Config *cfg) {
     if (geteuid() != 0) {
         fprintf(stderr, "Error: This command must be run as root (use sudo).\n");
